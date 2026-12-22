@@ -460,8 +460,13 @@ export function ChronometerDial({ days = [], isLive = false }: ChronometerDialPr
   const hasHcHrvAny = hours.some((s) => s.hcHrv !== undefined);
 
   return (
-    <section id="chronometer" style={{ padding: '80px 0', background: 'var(--night)', color: 'var(--paper)' }}>
-      <div className="shell chrono-grid">
+    <section id="chronometer" className="chrono-section">
+      <div className="chrono-backdrop" aria-hidden="true">
+        <img src="/assets/chronometer-still.jpg" alt="" />
+        <div className="chrono-scrim-x" />
+        <div className="chrono-scrim-y" />
+      </div>
+      <div className="shell chrono-grid chrono-foreground">
         <div>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
             <div className="mono" style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.12em', color: '#D8D2C6' }}>
