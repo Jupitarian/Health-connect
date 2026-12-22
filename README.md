@@ -52,6 +52,23 @@ Google Health API v4 replaced the legacy Fitbit Web API (turned off November 2, 
 - **Google Health Connect**: `.zip`, `.json`, or `.csv` export. Any record from `com.ouraring.oura` is automatically excluded so your ring is never compared against itself.
 - Imported data is persisted in your browser's `localStorage` until you click **Reset to 30-day sample archive**.
 
+## Deploying to Cloudflare Pages
+
+1. In [Cloudflare Dashboard](https://dash.cloudflare.com/), go to **Workers & Pages → Create → Pages → Connect to Git** and select `Jupitarian/Health-connect`.
+2. Use these build settings:
+   - **Framework preset:** `Vite`
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
+3. Cloudflare automatically deploys:
+   - `public/_redirects` (`/* /index.html 200`) so `/callback/oura` and `/callback/google` resolve to the app.
+   - `functions/api/oura/[[path]].ts`, `functions/api/google-oauth/[[path]].ts`, and `functions/api/google-health/[[path]].ts` to proxy API requests with `cache-control: no-store`.
+4. Add your live domain's redirect URIs (keep `http://localhost:5173/...` for local dev):
+   - **Oura Portal:** `https://<your-app>.pages.dev/callback/oura`
+   - **Google Cloud Console:** Authorized JS origin `https://<your-app>.pages.dev` and Authorized redirect URI `https://<your-app>.pages.dev/callback/google`
+5. *(Recommended)* Put **Cloudflare Zero Trust → Access → Applications** (free tier) in front of your `*.pages.dev` URL with an allow rule for your personal Gmail so the app and `/api/*` proxies remain private.
+
+> Note: Synced metrics and tokens still live in each browser's `localStorage`, so signing in on a new device requires authenticating and syncing once on that device.
+
 ## Scripts
 
 - `npm run dev` — Start Vite dev server on port `5173` with `/api/oura`, `/api/google-oauth`, and `/api/google-health` CORS proxies

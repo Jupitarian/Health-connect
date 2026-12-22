@@ -98,9 +98,12 @@ export function ArbitrationMatrix({ allDays, onSelectMetric }: ArbitrationMatrix
                 return ((Math.max(-10, Math.min(10, pct)) + 10) / 20) * 100;
               };
 
-              const xOura = toX(ouraVal);
-              const xHc = toX(hcVal);
-              const xRes = toX(resolved);
+              const hasOura = Number.isFinite(ouraVal);
+              const hasHc = Number.isFinite(hcVal);
+              const hasRes = Number.isFinite(resolved);
+              const xOura = hasOura ? toX(ouraVal) : 0;
+              const xHc = hasHc ? toX(hcVal) : 0;
+              const xRes = hasRes ? toX(resolved) : 0;
               const spanLeft = Math.min(xOura, xHc);
               const spanW = Math.abs(xHc - xOura);
 
@@ -126,10 +129,18 @@ export function ArbitrationMatrix({ allDays, onSelectMetric }: ArbitrationMatrix
                         <div style={{ position: 'absolute', left: '50%', top: -12, bottom: -12, width: 1.5, background: 'rgba(20,19,17,0.65)', transform: 'translateX(-50%)' }} />
                         <div style={{ position: 'absolute', left: '75%', top: -12, bottom: -12, width: 1, background: 'rgba(20,19,17,0.1)' }} />
 
-                        <div style={{ position: 'absolute', left: `${spanLeft}%`, width: `${spanW}%`, height: 2, background: 'var(--ink)' }} />
-                        <div style={{ position: 'absolute', left: `${xOura}%`, width: 10, height: 10, borderRadius: '50%', background: 'var(--oura)', transform: 'translateX(-50%)', zIndex: 2 }} />
-                        <div style={{ position: 'absolute', left: `${xHc}%`, width: 10, height: 10, borderRadius: '50%', background: 'var(--hc)', transform: 'translateX(-50%)', zIndex: 2 }} />
-                        <div style={{ position: 'absolute', left: `${xRes}%`, width: 22, height: 22, borderRadius: '50%', border: '2px solid var(--ink)', background: 'transparent', transform: 'translateX(-50%)', zIndex: 3, transition: 'left 0.2s ease' }} />
+                        {hasOura && hasHc && (
+                          <div style={{ position: 'absolute', left: `${spanLeft}%`, width: `${spanW}%`, height: 2, background: 'var(--ink)' }} />
+                        )}
+                        {hasOura && (
+                          <div style={{ position: 'absolute', left: `${xOura}%`, width: 10, height: 10, borderRadius: '50%', background: 'var(--oura)', transform: 'translateX(-50%)', zIndex: 2 }} />
+                        )}
+                        {hasHc && (
+                          <div style={{ position: 'absolute', left: `${xHc}%`, width: 10, height: 10, borderRadius: '50%', background: 'var(--hc)', transform: 'translateX(-50%)', zIndex: 2 }} />
+                        )}
+                        {hasRes && (
+                          <div style={{ position: 'absolute', left: `${xRes}%`, width: 22, height: 22, borderRadius: '50%', border: '2px solid var(--ink)', background: 'transparent', transform: 'translateX(-50%)', zIndex: 3, transition: 'left 0.2s ease' }} />
+                        )}
                       </div>
                     </div>
                   </div>
