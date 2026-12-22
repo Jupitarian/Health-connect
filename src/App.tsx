@@ -438,8 +438,26 @@ export function App() {
       </header>
 
       <main>
-        {/* 1. HERO — EDITORIAL LEAD */}
-        <section style={{ padding: '64px 0 68px', background: 'var(--paper)' }}>
+        {/* 1. HERO — EDITORIAL LEAD (Meridian Lithograph ambient dawn↔dusk loop) */}
+        <section className="hero-circadian">
+          <div className="hero-circadian-media" aria-hidden="true">
+            <img
+              className="hero-circadian-img morning"
+              src="/hero/meridian-morning.webp"
+              alt=""
+              loading="eager"
+              decoding="async"
+            />
+            <img
+              className="hero-circadian-img evening"
+              src="/hero/meridian-evening.webp"
+              alt=""
+              loading="eager"
+              decoding="async"
+            />
+          </div>
+          <div className="hero-circadian-sweep" aria-hidden="true" />
+          <div className="hero-circadian-scrim" aria-hidden="true" />
           <div className="shell">
             <div>
               <h1
@@ -450,12 +468,12 @@ export function App() {
                   fontWeight: 400,
                   lineHeight: 0.98,
                   letterSpacing: '-0.03em',
-                  maxWidth: '18ch',
+                  maxWidth: '15ch',
                 }}
               >
                 Your ring and watch keep <em style={{ fontStyle: 'italic', letterSpacing: '-0.02em' }}>different books.</em>
               </h1>
-              <p style={{ margin: '26px 0 0', fontSize: 17, lineHeight: 1.6, color: 'var(--ink-secondary)', maxWidth: '52ch' }}>
+              <p className="hero-circadian-sub">
                 Reconcile Oura Ring and Google Health&nbsp;Connect records into one auditable archive — surfacing where they converge, where they diverge, and what each measures alone.
               </p>
               <div style={{ marginTop: 34, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>

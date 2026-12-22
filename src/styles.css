@@ -674,4 +674,198 @@ dialog::backdrop {
   }
 }
 
+/* Circadian Meridian Hero — gentle ambient dawn <-> dusk breath loop */
+.hero-circadian {
+  position: relative;
+  overflow: hidden;
+  padding: 84px 0 88px;
+  min-height: clamp(460px, 58vh, 640px);
+  display: flex;
+  align-items: center;
+  background: var(--paper);
+  animation: heroInkCycle 24s ease-in-out infinite;
+}
+
+.hero-circadian-media {
+  position: absolute;
+  inset: -2%;
+  width: 104%;
+  height: 104%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.hero-circadian-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: right center;
+  will-change: opacity, transform;
+  animation: heroBreathScale 24s ease-in-out infinite;
+}
+
+.hero-circadian-img.evening {
+  opacity: 0;
+  animation:
+    heroEveningFade 24s ease-in-out infinite,
+    heroBreathScale 24s ease-in-out infinite;
+}
+
+.hero-circadian-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(55% 75% at 78% 50%, rgba(255, 224, 184, 0.28), transparent 72%);
+  mix-blend-mode: soft-light;
+  animation: heroSweepCycle 24s ease-in-out infinite;
+}
+
+.hero-circadian-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    90deg,
+    rgba(244, 241, 234, 0.36) 0%,
+    rgba(244, 241, 234, 0.08) 54%,
+    transparent 76%
+  );
+  animation: heroScrimCycle 24s ease-in-out infinite;
+}
+
+.hero-circadian .shell {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+}
+
+.hero-circadian-sub {
+  margin: 26px 0 0;
+  font-size: 17px;
+  line-height: 1.6;
+  max-width: 48ch;
+  animation: heroSubCycle 24s ease-in-out infinite;
+}
+
+.hero-circadian .btn-primary {
+  animation: heroPrimaryBtnCycle 24s ease-in-out infinite;
+}
+
+.hero-circadian .btn-subtle {
+  animation: heroSubtleBtnCycle 24s ease-in-out infinite;
+}
+
+@media (max-width: 900px) {
+  .hero-circadian {
+    padding: 68px 0 72px;
+    min-height: 440px;
+  }
+  .hero-circadian-img {
+    object-position: 78% center;
+  }
+  .hero-circadian-scrim {
+    background: linear-gradient(
+      90deg,
+      rgba(244, 241, 234, 0.84) 0%,
+      rgba(244, 241, 234, 0.62) 68%,
+      rgba(244, 241, 234, 0.25) 100%
+    );
+    animation: heroScrimMobileCycle 24s ease-in-out infinite;
+  }
+}
+
+@keyframes heroEveningFade {
+  0%, 30% { opacity: 0; }
+  48%, 76% { opacity: 1; }
+  94%, 100% { opacity: 0; }
+}
+
+@keyframes heroBreathScale {
+  0%, 100% { transform: scale(1) translateX(0); }
+  50% { transform: scale(1.032) translateX(-0.8%); }
+}
+
+@keyframes heroSweepCycle {
+  0%, 30% {
+    background: radial-gradient(55% 75% at 78% 50%, rgba(255, 224, 184, 0.34), transparent 72%);
+    opacity: 0.9;
+  }
+  48%, 76% {
+    background: radial-gradient(55% 75% at 72% 48%, rgba(166, 200, 255, 0.28), transparent 72%);
+    opacity: 0.85;
+  }
+  94%, 100% {
+    background: radial-gradient(55% 75% at 78% 50%, rgba(255, 224, 184, 0.34), transparent 72%);
+    opacity: 0.9;
+  }
+}
+
+@keyframes heroScrimCycle {
+  0%, 30% {
+    background: linear-gradient(90deg, rgba(244, 241, 234, 0.26) 0%, rgba(244, 241, 234, 0) 56%);
+  }
+  48%, 76% {
+    background: linear-gradient(90deg, rgba(22, 24, 29, 0.42) 0%, rgba(22, 24, 29, 0) 60%);
+  }
+  94%, 100% {
+    background: linear-gradient(90deg, rgba(244, 241, 234, 0.26) 0%, rgba(244, 241, 234, 0) 56%);
+  }
+}
+
+@keyframes heroScrimMobileCycle {
+  0%, 30% {
+    background: linear-gradient(90deg, rgba(244, 241, 234, 0.84) 0%, rgba(244, 241, 234, 0.62) 68%, rgba(244, 241, 234, 0.25) 100%);
+  }
+  48%, 76% {
+    background: linear-gradient(90deg, rgba(22, 24, 29, 0.86) 0%, rgba(22, 24, 29, 0.64) 68%, rgba(22, 24, 29, 0.28) 100%);
+  }
+  94%, 100% {
+    background: linear-gradient(90deg, rgba(244, 241, 234, 0.84) 0%, rgba(244, 241, 234, 0.62) 68%, rgba(244, 241, 234, 0.25) 100%);
+  }
+}
+
+@keyframes heroInkCycle {
+  0%, 30% { color: #141311; background-color: #F4F1EA; }
+  48%, 76% { color: #F4F1EA; background-color: #16181D; }
+  94%, 100% { color: #141311; background-color: #F4F1EA; }
+}
+
+@keyframes heroSubCycle {
+  0%, 30% { color: #34312C; }
+  48%, 76% { color: #D8D3CA; }
+  94%, 100% { color: #34312C; }
+}
+
+@keyframes heroPrimaryBtnCycle {
+  0%, 30% { background: #141311; color: #F4F1EA; border-color: #141311; }
+  48%, 76% { background: #F4F1EA; color: #141311; border-color: #F4F1EA; }
+  94%, 100% { background: #141311; color: #F4F1EA; border-color: #141311; }
+}
+
+@keyframes heroSubtleBtnCycle {
+  0%, 30% { color: #141311; border-color: #141311; background: rgba(244, 241, 234, 0.35); }
+  48%, 76% { color: #F4F1EA; border-color: rgba(244, 241, 234, 0.72); background: rgba(22, 24, 29, 0.35); }
+  94%, 100% { color: #141311; border-color: #141311; background: rgba(244, 241, 234, 0.35); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-circadian,
+  .hero-circadian-img,
+  .hero-circadian-img.evening,
+  .hero-circadian-sweep,
+  .hero-circadian-scrim,
+  .hero-circadian-sub,
+  .hero-circadian .btn-primary,
+  .hero-circadian .btn-subtle {
+    animation: none !important;
+  }
+  .hero-circadian-img.evening {
+    opacity: 0;
+  }
+}
+
 
