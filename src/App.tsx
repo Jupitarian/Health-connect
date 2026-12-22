@@ -442,9 +442,6 @@ export function App() {
         <section style={{ padding: '64px 0 68px', background: 'var(--paper)' }}>
           <div className="shell">
             <div>
-              <div className="eyebrow" style={{ marginBottom: 22 }}>
-                Oura Ring &middot; Google Health Connect &middot; Local-First Ledger
-              </div>
               <h1
                 className="display"
                 style={{
