@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArbitrationMatrix } from './components/ArbitrationMatrix';
 import { ChronometerDial } from './components/ChronometerDial';
 import { ComparisonChart } from './components/ComparisonChart';
@@ -96,93 +96,34 @@ export function App() {
   const [syncingGoogle, setSyncingGoogle] = useState(false);
   const [googleSyncStatus, setGoogleSyncStatus] = useState('');
 
+  const oauthHandledRef = useRef(false);
+  const isSampleRef = useRef(isSample);
+  useEffect(() => {
+    isSampleRef.current = isSample;
+  }, [isSample]);
+
   useEffect(() => {
     saveStoredDays(allData, isSample);
   }, [allData, isSample]);
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
-    const oauthError = params.get('error');
-    const oauthErrorDesc = params.get('error_description');
-    const state = params.get('state') ?? '';
-    const path = window.location.pathname;
-    if (!code && !oauthError) return;
-
-    const isGoogle = path === '/callback/google' || state === 'marmalade-google';
-    const isOura =
-      !isGoogle &&
-      (path === '/callback/oura' ||
-        path === '/callback' ||
-        state.toLowerCase().includes('oura'));
-    if (!isGoogle && !isOura) return;
-
-    window.history.replaceState({}, document.title, '/');
-    setConnectOpen(true);
-
-    if (oauthError) {
-      const msg = `Authorization denied: ${oauthErrorDesc ?? oauthError}`;
-      if (isGoogle) setGoogleSyncStatus(msg);
-      else setOuraSyncStatus(msg);
-      return;
-    }
-
-    if (isGoogle && code) {
-      setGoogleSyncStatus('Exchanging Google Health authorization code…');
-      exchangeGoogleHealthCode(googleConfig, code)
-        .then((tok) => {
-          setGoogleToken(tok);
-          saveGoogleToken(tok);
-          setGoogleSyncStatus('Connected to Google Health. Click "Sync last 30 days" to pull metrics.');
-        })
-        .catch((err) => {
-          setGoogleSyncStatus(
-            err instanceof Error ? err.message : 'Google Health OAuth2 token exchange failed.',
-          );
-        });
-    } else if (isOura && code) {
-      setOuraSyncStatus('Exchanging Oura authorization code…');
-      exchangeOuraCode(ouraConfig, code)
-        .then((tok) => {
-          setOuraToken(tok);
-          saveOuraToken(tok);
-          setOuraSyncStatus('Connected to Oura. Click "Sync last 30 days" to pull metrics.');
-        })
-        .catch((err) => {
-          setOuraSyncStatus(err instanceof Error ? err.message : 'Oura OAuth2 token exchange failed.');
-        });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const rows = useMemo(() => allData.slice(-range), [allData, range]);
-  const summary = useMemo(() => computeOverallSummary(rows), [rows]);
-  const currentStats = summary.statsMap[metric];
-  const currentMeta = METRICS[metric];
-  const latestDate = allData[allData.length - 1]?.date ?? '2026-12-21';
-
-  const handleOuraDaysImported = (
+  const applyIncomingDays = (
+    source: 'oura' | 'google',
     incoming: Array<{ date: string; data: Record<string, number | undefined> }>,
-    _report: ImportReport,
   ) => {
-    setAllData((prev) => mergeDayRecords(prev, 'oura', incoming));
+    if (!incoming.length) return;
+    const replacingSample = isSampleRef.current;
+    isSampleRef.current = false;
+    setAllData((prev) => mergeDayRecords(replacingSample ? [] : prev, source, incoming));
     setIsSample(false);
   };
 
-  const handleGoogleDaysImported = (
-    incoming: Array<{ date: string; data: Record<string, number | undefined> }>,
-    _report: ImportReport,
-  ) => {
-    setAllData((prev) => mergeDayRecords(prev, 'google', incoming));
-    setIsSample(false);
-  };
-
-  const handleSyncOuraLive = async () => {
-    if (!ouraToken) return;
+  const runOuraSync = async (tokenOverride?: OuraTokenSet) => {
+    const startToken = tokenOverride ?? ouraToken;
+    if (!startToken) return;
     setSyncingOura(true);
     setOuraSyncStatus('Syncing sleep, readiness, activity, SpO₂, stress, cardio age & tags…');
     try {
-      let activeToken = ouraToken;
+      let activeToken = startToken;
       let refreshed = false;
 
       if (
@@ -214,19 +155,17 @@ export function App() {
 
       const { days, warnings } = result;
       if (days.length) {
-        setAllData((prev) =>
-          mergeDayRecords(
-            prev,
-            'oura',
-            days.map((d) => ({ date: d.date, data: d.data as Record<string, number | undefined> })),
-          ),
+        applyIncomingDays(
+          'oura',
+          days.map((d) => ({ date: d.date, data: d.data as Record<string, number | undefined> })),
         );
-        setIsSample(false);
       }
       setOuraSyncStatus(
         warnings.length
           ? `Synced ${days.length} day(s) with warnings: ${warnings[0]}`
-          : `Synced ${days.length} day(s) live from Oura API v2.`,
+          : days.length
+            ? `Synced ${days.length} day(s) live from Oura API v2.`
+            : 'Connected, but Oura returned 0 days for the last 30 days.',
       );
     } catch (err) {
       setOuraSyncStatus(err instanceof Error ? err.message : 'Oura sync failed.');
@@ -235,14 +174,15 @@ export function App() {
     }
   };
 
-  const handleSyncGoogleLive = async () => {
-    if (!googleToken) return;
+  const runGoogleSync = async (tokenOverride?: GoogleHealthTokenSet) => {
+    const startToken = tokenOverride ?? googleToken;
+    if (!startToken) return;
     setSyncingGoogle(true);
     setGoogleSyncStatus(
       'Syncing steps, calories, AZM, floors, sleep, RHR, HRV, SpO₂, body comp & hydration…',
     );
     try {
-      let activeToken = googleToken;
+      let activeToken = startToken;
       let refreshed = false;
 
       if (
@@ -280,19 +220,17 @@ export function App() {
 
       const { days, warnings } = result;
       if (days.length) {
-        setAllData((prev) =>
-          mergeDayRecords(
-            prev,
-            'google',
-            days.map((d) => ({ date: d.date, data: d.data as Record<string, number | undefined> })),
-          ),
+        applyIncomingDays(
+          'google',
+          days.map((d) => ({ date: d.date, data: d.data as Record<string, number | undefined> })),
         );
-        setIsSample(false);
       }
       setGoogleSyncStatus(
         warnings.length
           ? `Synced ${days.length} day(s) with warnings: ${warnings[0]}`
-          : `Synced ${days.length} day(s) live from Google Health API v4.`,
+          : days.length
+            ? `Synced ${days.length} day(s) live from Google Health API v4.`
+            : 'Connected, but Google Health returned 0 days for the last 30 days.',
       );
     } catch (err) {
       setGoogleSyncStatus(err instanceof Error ? err.message : 'Google Health sync failed.');
@@ -300,6 +238,86 @@ export function App() {
       setSyncingGoogle(false);
     }
   };
+
+  useEffect(() => {
+    if (oauthHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const oauthError = params.get('error');
+    const oauthErrorDesc = params.get('error_description');
+    const state = params.get('state') ?? '';
+    const path = window.location.pathname;
+    if (!code && !oauthError) return;
+
+    const isGoogle = path === '/callback/google' || state === 'marmalade-google';
+    const isOura =
+      !isGoogle &&
+      (path === '/callback/oura' ||
+        path === '/callback' ||
+        state.toLowerCase().includes('oura'));
+    if (!isGoogle && !isOura) return;
+
+    oauthHandledRef.current = true;
+    window.history.replaceState({}, document.title, '/');
+    setConnectOpen(true);
+
+    if (oauthError) {
+      const msg = `Authorization denied: ${oauthErrorDesc ?? oauthError}`;
+      if (isGoogle) setGoogleSyncStatus(msg);
+      else setOuraSyncStatus(msg);
+      return;
+    }
+
+    if (isGoogle && code) {
+      setGoogleSyncStatus('Exchanging Google Health authorization code…');
+      exchangeGoogleHealthCode(googleConfig, code)
+        .then((tok) => {
+          setGoogleToken(tok);
+          saveGoogleToken(tok);
+          void runGoogleSync(tok);
+        })
+        .catch((err) => {
+          setGoogleSyncStatus(
+            err instanceof Error ? err.message : 'Google Health OAuth2 token exchange failed.',
+          );
+        });
+    } else if (isOura && code) {
+      setOuraSyncStatus('Exchanging Oura authorization code…');
+      exchangeOuraCode(ouraConfig, code)
+        .then((tok) => {
+          setOuraToken(tok);
+          saveOuraToken(tok);
+          void runOuraSync(tok);
+        })
+        .catch((err) => {
+          setOuraSyncStatus(err instanceof Error ? err.message : 'Oura OAuth2 token exchange failed.');
+        });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const rows = useMemo(() => allData.slice(-range), [allData, range]);
+  const summary = useMemo(() => computeOverallSummary(rows), [rows]);
+  const currentStats = summary.statsMap[metric];
+  const currentMeta = METRICS[metric];
+  const latestDate = allData[allData.length - 1]?.date ?? '2026-12-21';
+
+  const handleOuraDaysImported = (
+    incoming: Array<{ date: string; data: Record<string, number | undefined> }>,
+    _report: ImportReport,
+  ) => {
+    applyIncomingDays('oura', incoming);
+  };
+
+  const handleGoogleDaysImported = (
+    incoming: Array<{ date: string; data: Record<string, number | undefined> }>,
+    _report: ImportReport,
+  ) => {
+    applyIncomingDays('google', incoming);
+  };
+
+  const handleSyncOuraLive = () => runOuraSync();
+  const handleSyncGoogleLive = () => runGoogleSync();
 
   const handleExportCsv = () => {
     const csv = buildMergedCsv(rows);
@@ -373,6 +391,20 @@ export function App() {
                       ? `Sample · ${range}d`
                       : `Imported · ${allData.length}d`}
             </span>
+            {(ouraToken || googleToken) && (
+              <button
+                type="button"
+                className="link-underline"
+                style={{ fontSize: 13 }}
+                disabled={syncingOura || syncingGoogle}
+                onClick={() => {
+                  if (ouraToken) void runOuraSync();
+                  if (googleToken) void runGoogleSync();
+                }}
+              >
+                {syncingOura || syncingGoogle ? 'Syncing…' : 'Sync now'}
+              </button>
+            )}
             <button type="button" className="link-underline" style={{ fontSize: 13 }} onClick={() => setConnectOpen(true)}>
               Connect data
             </button>
