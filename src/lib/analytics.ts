@@ -1,4 +1,4 @@
-import type { MergedDay, MetricStats, SharedMetricKey } from '../types/health';
+import type { ChronometerDay, HourlySlot, MergedDay, MetricStats, SharedMetricKey } from '../types/health';
 import { METRIC_KEYS, METRICS } from './sampleData';
 
 export function average(values: Array<number | undefined>): number {
@@ -216,3 +216,56 @@ export function mergeDayRecords(
 
   return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
+
+function makeEmptyHours(): HourlySlot[] {
+  return Array.from({ length: 24 }, (_, h) => ({ h }));
+}
+
+export function mergeChronometerDays(
+  existing: ChronometerDay[],
+  source: 'oura' | 'google',
+  incoming: ChronometerDay[],
+  maxDays = 7,
+): ChronometerDay[] {
+  const map = new Map<string, ChronometerDay>();
+  for (const day of existing) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day.date)) continue;
+    const hours = makeEmptyHours();
+    for (const slot of day.hours ?? []) {
+      if (slot && slot.h >= 0 && slot.h <= 23) {
+        hours[slot.h] = { ...slot };
+      }
+    }
+    map.set(day.date, { date: day.date, hours });
+  }
+
+  for (const day of incoming) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day.date)) continue;
+    let entry = map.get(day.date);
+    if (!entry) {
+      entry = { date: day.date, hours: makeEmptyHours() };
+      map.set(day.date, entry);
+    }
+
+    for (const slot of day.hours ?? []) {
+      if (!slot || slot.h < 0 || slot.h > 23) continue;
+      const target = entry.hours[slot.h];
+      if (source === 'oura') {
+        if (slot.ouraHrv !== undefined && Number.isFinite(slot.ouraHrv)) target.ouraHrv = slot.ouraHrv;
+        if (slot.ouraSteps !== undefined && Number.isFinite(slot.ouraSteps)) target.ouraSteps = slot.ouraSteps;
+        if (slot.ouraHr !== undefined && Number.isFinite(slot.ouraHr)) target.ouraHr = slot.ouraHr;
+        if (slot.ouraStage !== undefined) target.ouraStage = slot.ouraStage;
+      } else {
+        if (slot.hcHrv !== undefined && Number.isFinite(slot.hcHrv)) target.hcHrv = slot.hcHrv;
+        if (slot.hcSteps !== undefined && Number.isFinite(slot.hcSteps)) target.hcSteps = slot.hcSteps;
+        if (slot.hcHr !== undefined && Number.isFinite(slot.hcHr)) target.hcHr = slot.hcHr;
+        if (slot.hcStage !== undefined) target.hcStage = slot.hcStage;
+      }
+    }
+  }
+
+  return Array.from(map.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-maxDays);
+}
+

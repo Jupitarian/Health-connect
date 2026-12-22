@@ -483,3 +483,130 @@ dialog::backdrop {
 #bioCanvas {
   cursor: pointer;
 }
+
+/* Metric cards (avoid nested buttons when pairing card selection with InfoTip) */
+.metric-card {
+  text-align: left;
+  padding: 16px 18px;
+  background: transparent;
+  border: 1px solid rgba(20, 19, 17, 0.35);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.metric-card.selected {
+  background: #FFFFFF;
+  border: 1px solid var(--ink);
+  border-top: 3px solid var(--ink);
+}
+.metric-card-title {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+/* Accessible "i" toggletip (hover + focus + click) */
+[interestfor] {
+  --interest-delay-start: 0.15s;
+  interest-delay-start: var(--interest-delay-start);
+  --interest-delay-end: 0.12s;
+  interest-delay-end: var(--interest-delay-end);
+}
+
+.info-tip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(20, 19, 17, 0.42);
+  background: var(--paper-lift);
+  color: var(--ink-secondary);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.info-tip-btn:hover,
+.info-tip-btn:is(:interest-source, .interest-source) {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+.info-tip-popover {
+  position: fixed;
+  inset: auto;
+  bottom: calc(anchor(top) + 8px);
+  left: anchor(center);
+  translate: -50% 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ink);
+  background: var(--night);
+  color: var(--paper);
+  max-width: min(290px, calc(100vw - 24px));
+  box-shadow: 0 10px 28px rgba(20, 19, 17, 0.28);
+  position-try-fallbacks: flip-block, flip-inline;
+  container-type: anchored;
+}
+
+.info-tip-popover:is(:popover-open, .\:popover-open) {
+  display: block;
+}
+
+@supports not selector(:popover-open) {
+  [popover]:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+.info-tip-content {
+  position: relative;
+  padding: 10px 12px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+}
+
+@supports (container-type: anchored) {
+  .info-tip-content::before {
+    content: "";
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background: var(--night);
+    border-right: 1px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+    transform: rotate(45deg);
+    inset-block-end: -5px;
+    inset-inline-start: calc(50% - 4px);
+  }
+  @container anchored(fallback: flip-block) {
+    .info-tip-content::before {
+      border-right: 0;
+      border-bottom: 0;
+      border-left: 1px solid var(--ink);
+      border-top: 1px solid var(--ink);
+      inset-block-start: -5px;
+      inset-block-end: auto;
+    }
+  }
+}
+

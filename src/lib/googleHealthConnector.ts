@@ -1,8 +1,11 @@
 import type {
+  ChronometerDay,
   GoogleDaily,
   GoogleDataSourceFamily,
   GoogleHealthAuthConfig,
   GoogleHealthTokenSet,
+  HourlySlot,
+  SleepStageLabel,
 } from '../types/health';
 
 export interface NormalizedGoogleDay {
@@ -426,14 +429,248 @@ async function fetchReconcilePoints(
   return results;
 }
 
+async function fetchHourlyRollUp(
+  dataType: string,
+  accessToken: string,
+  startUtcIso: string,
+  endUtcIso: string,
+  dataSourceFamily: GoogleDataSourceFamily,
+): Promise<Record<string, unknown>[]> {
+  const results: Record<string, unknown>[] = [];
+  let pageToken: string | undefined;
+
+  for (let page = 0; page < 5; page++) {
+    const body: Record<string, unknown> = {
+      range: { startTime: startUtcIso, endTime: endUtcIso },
+      windowSize: '3600s',
+      pageSize: 100,
+      dataSourceFamily,
+    };
+    if (pageToken) body.pageToken = pageToken;
+
+    const res = await fetch(
+      `/api/google-health/v4/users/me/dataTypes/${dataType}/dataPoints:rollUp`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!res.ok) {
+      if (res.status === 401) {
+        throw new GoogleUnauthorizedError(`Google Health API returned 401 for ${dataType}.`);
+      }
+      if (res.status === 403 || res.status === 404) {
+        throw new Error(`Google Health ${dataType} hourly rollUp returned ${res.status} (scope missing or no data).`);
+      }
+      const errText = await res.text();
+      throw new Error(`Google Health ${dataType} hourly rollUp failed (${res.status}): ${errText.slice(0, 140)}`);
+    }
+    const json = await res.json();
+    if (Array.isArray(json.rollupDataPoints)) {
+      results.push(...json.rollupDataPoints);
+    }
+    if (!json.nextPageToken) break;
+    pageToken = String(json.nextPageToken);
+  }
+
+  return results;
+}
+
+const GOOGLE_STAGE_MAP: Record<string, SleepStageLabel> = {
+  DEEP: 'Deep',
+  REM: 'REM',
+  LIGHT: 'Light',
+  ASLEEP: 'Light',
+  AWAKE: 'Awake',
+  RESTLESS: 'Awake',
+};
+
+function makeEmptyGoogleHours(): HourlySlot[] {
+  return Array.from({ length: 24 }, (_, h) => ({ h }));
+}
+
+export function normalizeGoogleIntradayResponses(params: {
+  hourlyStepsRollups?: Record<string, unknown>[];
+  hourlyHrRollups?: Record<string, unknown>[];
+  intradayHrvPoints?: Record<string, unknown>[];
+  sleepPoints?: Record<string, unknown>[];
+  targetDates?: string[];
+}): ChronometerDay[] {
+  const stepsByKey = new Map<string, number>();
+  const hrByKey = new Map<string, number>();
+  const hrvBuckets = new Map<string, number[]>();
+  const stageMs = new Map<string, Record<SleepStageLabel, number>>();
+  const touchedDates = new Set<string>();
+
+  for (const row of params.hourlyStepsRollups ?? []) {
+    const startMs = typeof row.startTime === 'string' ? Date.parse(row.startTime) : Number.NaN;
+    const stepsObj = row.steps as Record<string, unknown> | undefined;
+    const count = num(stepsObj?.countSum);
+    if (!Number.isFinite(startMs) || count === undefined) continue;
+    const dt = new Date(startMs);
+    const date = toLocalDateIso(dt);
+    touchedDates.add(date);
+    stepsByKey.set(`${date}|${dt.getHours()}`, Math.round(count));
+  }
+
+  for (const row of params.hourlyHrRollups ?? []) {
+    const startMs = typeof row.startTime === 'string' ? Date.parse(row.startTime) : Number.NaN;
+    const hrObj = row.heartRate as Record<string, unknown> | undefined;
+    const avg = num(hrObj?.beatsPerMinuteAvg);
+    if (!Number.isFinite(startMs) || avg === undefined || avg <= 0) continue;
+    const dt = new Date(startMs);
+    const date = toLocalDateIso(dt);
+    touchedDates.add(date);
+    hrByKey.set(`${date}|${dt.getHours()}`, Math.round(avg));
+  }
+
+  for (const pt of params.intradayHrvPoints ?? []) {
+    const obj = pt.heartRateVariability as Record<string, unknown> | undefined;
+    if (!obj) continue;
+    const sampleTime = obj.sampleTime as Record<string, unknown> | undefined;
+    const rmssd = num(obj.rootMeanSquareOfSuccessiveDifferencesMilliseconds);
+    if (rmssd === undefined || rmssd <= 0) continue;
+
+    let date: string | null = null;
+    let hour: number | null = null;
+    if (typeof sampleTime?.physicalTime === 'string') {
+      const ms = Date.parse(sampleTime.physicalTime);
+      if (Number.isFinite(ms)) {
+        const dt = new Date(ms);
+        date = toLocalDateIso(dt);
+        hour = dt.getHours();
+      }
+    } else if (sampleTime?.civilTime && typeof sampleTime.civilTime === 'object') {
+      const civil = sampleTime.civilTime as Record<string, unknown>;
+      date = civilDateToIso(civil);
+      const t = civil.time as Record<string, unknown> | undefined;
+      const h = num(t?.hours);
+      if (h !== undefined) hour = Math.max(0, Math.min(23, Math.floor(h)));
+    }
+
+    if (!date || hour === null) continue;
+    touchedDates.add(date);
+    const key = `${date}|${hour}`;
+    const arr = hrvBuckets.get(key);
+    if (arr) arr.push(rmssd);
+    else hrvBuckets.set(key, [rmssd]);
+  }
+
+  // Distribute each sleep stage segment overlap across local clock hours.
+  for (const pt of params.sleepPoints ?? []) {
+    const sleep = pt.sleep as Record<string, unknown> | undefined;
+    const stages = Array.isArray(sleep?.stages) ? (sleep.stages as Record<string, unknown>[]) : [];
+    for (const seg of stages) {
+      const stageLabel = GOOGLE_STAGE_MAP[String(seg.type ?? '')];
+      const segStart = typeof seg.startTime === 'string' ? Date.parse(seg.startTime) : Number.NaN;
+      const segEnd = typeof seg.endTime === 'string' ? Date.parse(seg.endTime) : Number.NaN;
+      if (!stageLabel || !Number.isFinite(segStart) || !Number.isFinite(segEnd) || segEnd <= segStart) {
+        continue;
+      }
+
+      let cursor = segStart;
+      while (cursor < segEnd) {
+        const curDt = new Date(cursor);
+        const nextHour = new Date(
+          curDt.getFullYear(),
+          curDt.getMonth(),
+          curDt.getDate(),
+          curDt.getHours() + 1,
+          0,
+          0,
+          0,
+        ).getTime();
+        const sliceEnd = Math.min(segEnd, nextHour);
+        const overlap = sliceEnd - cursor;
+        if (overlap > 0) {
+          const date = toLocalDateIso(curDt);
+          const key = `${date}|${curDt.getHours()}`;
+          touchedDates.add(date);
+          let rec = stageMs.get(key);
+          if (!rec) {
+            rec = { Deep: 0, REM: 0, Light: 0, Awake: 0, Rest: 0 };
+            stageMs.set(key, rec);
+          }
+          rec[stageLabel] += overlap;
+        }
+        cursor = sliceEnd;
+      }
+    }
+  }
+
+  const allowedDates = params.targetDates ? new Set(params.targetDates) : null;
+  const candidateDates = Array.from(touchedDates)
+    .filter((d) => !allowedDates || allowedDates.has(d))
+    .sort((a, b) => a.localeCompare(b));
+
+  const out: ChronometerDay[] = [];
+  for (const date of candidateDates) {
+    const hours = makeEmptyGoogleHours();
+    let populated = false;
+
+    for (let h = 0; h < 24; h++) {
+      const key = `${date}|${h}`;
+      const slot = hours[h];
+
+      const steps = stepsByKey.get(key);
+      if (steps !== undefined) {
+        slot.hcSteps = steps;
+        populated = true;
+      }
+
+      const hr = hrByKey.get(key);
+      if (hr !== undefined) {
+        slot.hcHr = hr;
+        populated = true;
+      }
+
+      const hrvArr = hrvBuckets.get(key);
+      if (hrvArr && hrvArr.length > 0) {
+        slot.hcHrv = Math.round(hrvArr.reduce((s, v) => s + v, 0) / hrvArr.length);
+        populated = true;
+      }
+
+      const rec = stageMs.get(key);
+      if (rec) {
+        const total = rec.Deep + rec.REM + rec.Light + rec.Awake;
+        const asleepTotal = rec.Deep + rec.REM + rec.Light;
+        if (total > 0) {
+          if (asleepTotal / total >= 0.25) {
+            let best: SleepStageLabel = 'Light';
+            if (rec.Deep >= rec.REM && rec.Deep >= rec.Light) best = 'Deep';
+            else if (rec.REM >= rec.Deep && rec.REM >= rec.Light) best = 'REM';
+            slot.hcStage = best;
+          } else {
+            slot.hcStage = 'Awake';
+          }
+          populated = true;
+        }
+      } else if (slot.hcSteps !== undefined || slot.hcHr !== undefined) {
+        slot.hcStage = 'Awake';
+      }
+    }
+
+    if (populated) {
+      out.push({ date, hours });
+    }
+  }
+
+  return out;
+}
+
 /**
- * Fetches live Google Health API v4 metrics via dailyRollUp and reconcile endpoints.
+ * Fetches live Google Health API v4 metrics via dailyRollUp and reconcile endpoints,
+ * plus 24-hour intraday Chronometer data for the most recent 2 local calendar days.
  * Filter fields MUST use snake_case while endpoint paths use kebab-case.
  */
 export async function syncGoogleHealthApiV4(
   accessToken: string,
   options?: { daysBack?: number; dataSourceFamily?: GoogleDataSourceFamily },
-): Promise<{ days: NormalizedGoogleDay[]; warnings: string[] }> {
+): Promise<{ days: NormalizedGoogleDay[]; chronometerDays: ChronometerDay[]; warnings: string[] }> {
   const daysBack = options?.daysBack ?? 30;
   const dataSourceFamily: GoogleDataSourceFamily =
     options?.dataSourceFamily ?? 'users/me/dataSourceFamilies/google-wearables';
@@ -442,6 +679,7 @@ export async function syncGoogleHealthApiV4(
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack);
   const endExclusive = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   const startMinus1 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack - 1);
   const endPlus1 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
 
@@ -449,8 +687,12 @@ export async function syncGoogleHealthApiV4(
   const endDateObj = toLocalDateObj(endExclusive);
   const startIso = toLocalDateIso(start);
   const endIso = toLocalDateIso(endExclusive);
+  const yesterdayIso = toLocalDateIso(yesterday);
+  const todayIso = toLocalDateIso(now);
   const spo2StartIso = toLocalDateIso(startMinus1);
   const spo2EndIso = toLocalDateIso(endPlus1);
+  const intradayStartUtc = yesterday.toISOString();
+  const intradayEndUtc = endExclusive.toISOString();
 
   const warnings: string[] = [];
 
@@ -476,6 +718,9 @@ export async function syncGoogleHealthApiV4(
     rhrPoints,
     hrvPoints,
     spo2Points,
+    hourlyStepsRollups,
+    hourlyHrRollups,
+    intradayHrvPoints,
   ] = await Promise.all([
     safeRun(
       () => fetchDailyRollUp('steps', accessToken, startDateObj, endDateObj, dataSourceFamily),
@@ -566,6 +811,25 @@ export async function syncGoogleHealthApiV4(
         ),
       'daily-oxygen-saturation',
     ),
+    safeRun(
+      () => fetchHourlyRollUp('steps', accessToken, intradayStartUtc, intradayEndUtc, dataSourceFamily),
+      'steps (hourly)',
+    ),
+    safeRun(
+      () => fetchHourlyRollUp('heart-rate', accessToken, intradayStartUtc, intradayEndUtc, dataSourceFamily),
+      'heart-rate (hourly)',
+    ),
+    safeRun(
+      () =>
+        fetchReconcilePoints(
+          'heart-rate-variability',
+          accessToken,
+          `heart_rate_variability.sample_time.physical_time >= "${intradayStartUtc}" AND heart_rate_variability.sample_time.physical_time < "${intradayEndUtc}"`,
+          dataSourceFamily,
+          500,
+        ),
+      'heart-rate-variability (intraday)',
+    ),
   ]);
 
   const days = normalizeGoogleHealthResponses({
@@ -582,5 +846,13 @@ export async function syncGoogleHealthApiV4(
     spo2Points,
   });
 
-  return { days, warnings };
+  const chronometerDays = normalizeGoogleIntradayResponses({
+    hourlyStepsRollups,
+    hourlyHrRollups,
+    intradayHrvPoints,
+    sleepPoints,
+    targetDates: [yesterdayIso, todayIso],
+  });
+
+  return { days, chronometerDays, warnings };
 }

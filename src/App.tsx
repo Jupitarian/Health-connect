@@ -3,12 +3,14 @@ import { ArbitrationMatrix } from './components/ArbitrationMatrix';
 import { ChronometerDial } from './components/ChronometerDial';
 import { ComparisonChart } from './components/ComparisonChart';
 import { ConnectModal } from './components/ConnectModal';
+import { InfoTip } from './components/InfoTip';
 import {
   average,
   buildMergedCsv,
   computeOverallSummary,
   formatNum,
   getDivergedMetricKeys,
+  mergeChronometerDays,
   mergeDayRecords,
 } from './lib/analytics';
 import {
@@ -29,14 +31,17 @@ import {
   loadGoogleToken,
   loadOuraAuthConfig,
   loadOuraToken,
+  loadStoredChronometerDays,
   loadStoredDays,
   saveGoogleAuthConfig,
   saveGoogleToken,
   saveOuraAuthConfig,
   saveOuraToken,
+  saveStoredChronometerDays,
   saveStoredDays,
 } from './lib/storage';
 import type {
+  ChronometerDay,
   GoogleHealthAuthConfig,
   GoogleHealthTokenSet,
   ImportReport,
@@ -76,6 +81,9 @@ function VennMark({ dark = false }: { dark?: boolean }) {
 
 export function App() {
   const [allData, setAllData] = useState<MergedDay[]>(() => loadStoredDays() ?? buildSampleData());
+  const [chronometerDays, setChronometerDays] = useState<ChronometerDay[]>(
+    () => loadStoredChronometerDays() ?? [],
+  );
   const [isSample, setIsSample] = useState<boolean>(() => loadStoredDays() === null);
   const [range, setRange] = useState<7 | 14 | 30>(30);
   const [metric, setMetric] = useState<SharedMetricKey>('sleepHours');
@@ -104,16 +112,27 @@ export function App() {
 
   useEffect(() => {
     saveStoredDays(allData, isSample);
-  }, [allData, isSample]);
+    saveStoredChronometerDays(chronometerDays, isSample);
+  }, [allData, chronometerDays, isSample]);
 
   const applyIncomingDays = (
     source: 'oura' | 'google',
     incoming: Array<{ date: string; data: Record<string, number | undefined> }>,
+    incomingChrono?: ChronometerDay[],
   ) => {
-    if (!incoming.length) return;
+    const hasDaily = incoming.length > 0;
+    const hasChrono = Boolean(incomingChrono && incomingChrono.length > 0);
+    if (!hasDaily && !hasChrono) return;
     const replacingSample = isSampleRef.current;
     isSampleRef.current = false;
-    setAllData((prev) => mergeDayRecords(replacingSample ? [] : prev, source, incoming));
+    if (hasDaily) {
+      setAllData((prev) => mergeDayRecords(replacingSample ? [] : prev, source, incoming));
+    }
+    if (hasChrono && incomingChrono) {
+      setChronometerDays((prev) =>
+        mergeChronometerDays(replacingSample ? [] : prev, source, incomingChrono),
+      );
+    }
     setIsSample(false);
   };
 
@@ -121,7 +140,7 @@ export function App() {
     const startToken = tokenOverride ?? ouraToken;
     if (!startToken) return;
     setSyncingOura(true);
-    setOuraSyncStatus('Syncing sleep, readiness, activity, SpO₂, stress, cardio age & tags…');
+    setOuraSyncStatus('Syncing sleep, readiness, activity, SpO₂, stress, cardio age, tags & 24h dial…');
     try {
       let activeToken = startToken;
       let refreshed = false;
@@ -153,11 +172,12 @@ export function App() {
         }
       }
 
-      const { days, warnings } = result;
-      if (days.length) {
+      const { days, chronometerDays: chronoDays, warnings } = result;
+      if (days.length || chronoDays.length) {
         applyIncomingDays(
           'oura',
           days.map((d) => ({ date: d.date, data: d.data as Record<string, number | undefined> })),
+          chronoDays,
         );
       }
       setOuraSyncStatus(
@@ -179,7 +199,7 @@ export function App() {
     if (!startToken) return;
     setSyncingGoogle(true);
     setGoogleSyncStatus(
-      'Syncing steps, calories, AZM, floors, sleep, RHR, HRV, SpO₂, body comp & hydration…',
+      'Syncing steps, calories, AZM, floors, sleep, RHR, HRV, SpO₂, body comp, hydration & 24h dial…',
     );
     try {
       let activeToken = startToken;
@@ -218,11 +238,12 @@ export function App() {
         }
       }
 
-      const { days, warnings } = result;
-      if (days.length) {
+      const { days, chronometerDays: chronoDays, warnings } = result;
+      if (days.length || chronoDays.length) {
         applyIncomingDays(
           'google',
           days.map((d) => ({ date: d.date, data: d.data as Record<string, number | undefined> })),
+          chronoDays,
         );
       }
       setGoogleSyncStatus(
@@ -461,7 +482,7 @@ export function App() {
         <ArbitrationMatrix allDays={rows} onSelectMetric={(k) => setMetric(k)} />
 
         {/* 3. DARK 24-HOUR CHRONOMETER */}
-        <ChronometerDial />
+        <ChronometerDial days={chronometerDays} isLive={!isSample && chronometerDays.length > 0} />
 
         {/* 4. CONVERGENCE & DIVERGENCE TREND + AGREEMENT MATRIX */}
         <section id="divergence" style={{ padding: '76px 0', background: 'var(--paper)' }}>
@@ -535,29 +556,32 @@ export function App() {
                 const st = summary.statsMap[k];
                 const sign = st.meanDelta >= 0 ? '+' : '';
                 const isSel = k === metric;
+                const tipText =
+                  k === 'hrv'
+                    ? 'RMSSD (Root Mean Square of Successive Differences) measures beat-to-beat variation in overnight heart rate in milliseconds (ms). Higher values generally indicate stronger recovery.'
+                    : k === 'spo2'
+                      ? 'Blood oxygen saturation (%) — the estimated percentage of oxygen carried by red blood cells, sampled overnight.'
+                      : null;
                 return (
-                  <button
+                  <div
                     key={k}
-                    type="button"
+                    className={`metric-card ${isSel ? 'selected' : ''}`}
                     onClick={() => setMetric(k)}
-                    style={{
-                      textAlign: 'left',
-                      padding: '16px 18px',
-                      background: isSel ? '#FFFFFF' : 'transparent',
-                      border: '1px solid var(--ink)',
-                      borderTop: isSel ? '3px solid var(--ink)' : '1px solid rgba(20,19,17,0.35)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 10,
-                    }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
-                      <span
-                        style={{ fontWeight: 600, fontSize: 14, color: 'var(--ink)' }}
-                        title={k === 'hrv' ? 'Root Mean Square of Successive Differences — overnight beat-to-beat HRV in ms' : undefined}
-                      >
-                        {m.label}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                        <button
+                          type="button"
+                          aria-pressed={isSel}
+                          className="metric-card-title"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMetric(k);
+                          }}
+                        >
+                          {m.label}
+                        </button>
+                        {tipText && <InfoTip label={m.label} content={tipText} />}
                       </span>
                     </div>
                     <div className="mono tnum" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, width: '100%', fontSize: 12 }}>
@@ -566,7 +590,7 @@ export function App() {
                       <div><div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>Diverged</div><strong>{st.diverged}/{st.total}d</strong></div>
                     </div>
                     <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--ink-muted)' }}>{m.note}</div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -597,7 +621,15 @@ export function App() {
                   {ouraUnique.map((item) => (
                     <div key={item.label} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 100px', gap: 12, alignItems: 'center', padding: '13px 0', borderBottom: '1px solid rgba(20,19,17,0.1)' }}>
                       <div>
-                        <div style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>{item.label}</div>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>
+                          <span>{item.label}</span>
+                          {item.label === 'Cardiovascular Age' && (
+                            <InfoTip
+                              label="Cardiovascular Age"
+                              content="Oura's estimate of arterial stiffness relative to your chronological age, derived from overnight pulse wave velocity."
+                            />
+                          )}
+                        </div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{item.note}</div>
                       </div>
                       <div>{sparkSvg(item.vals, '#B53122')}</div>
@@ -620,7 +652,15 @@ export function App() {
                   {hcUnique.map((item) => (
                     <div key={item.label} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 100px', gap: 12, alignItems: 'center', padding: '13px 0', borderBottom: '1px solid rgba(20,19,17,0.1)' }}>
                       <div>
-                        <div style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>{item.label}</div>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 500, color: 'var(--ink)' }}>
+                          <span>{item.label}</span>
+                          {item.label === 'Active Zone Minutes' && (
+                            <InfoTip
+                              label="Active Zone Minutes"
+                              content="Google / Fitbit heart-rate zone minutes: 1 AZM per minute in Fat Burn zone, 2 AZM per minute in Cardio or Peak zones."
+                            />
+                          )}
+                        </div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{item.note}</div>
                       </div>
                       <div>{sparkSvg(item.vals, '#1A428A')}</div>
@@ -788,6 +828,7 @@ export function App() {
         onGoogleDaysImported={handleGoogleDaysImported}
         onResetSample={() => {
           setAllData(buildSampleData());
+          setChronometerDays([]);
           setIsSample(true);
         }}
         ouraConfig={ouraConfig}

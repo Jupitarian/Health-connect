@@ -1,4 +1,12 @@
-import type { ImportReport, OuraAuthConfig, OuraDaily, OuraTokenSet } from '../types/health';
+import type {
+  ChronometerDay,
+  HourlySlot,
+  ImportReport,
+  OuraAuthConfig,
+  OuraDaily,
+  OuraTokenSet,
+  SleepStageLabel,
+} from '../types/health';
 
 export interface NormalizedOuraDay {
   date: string;
@@ -153,18 +161,221 @@ async function fetchOuraCollection(
   return Array.isArray(json.data) ? json.data : [];
 }
 
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+
+function toLocalDateIso(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function makeEmptyOuraHours(): HourlySlot[] {
+  return Array.from({ length: 24 }, (_, h) => ({ h }));
+}
+
+const OURA_PHASE_MAP: Record<string, SleepStageLabel> = {
+  '1': 'Deep',
+  '2': 'Light',
+  '3': 'REM',
+  '4': 'Awake',
+};
+
+function pushBucket(map: Map<string, number[]>, key: string, val: number): void {
+  const arr = map.get(key);
+  if (arr) arr.push(val);
+  else map.set(key, [val]);
+}
+
+function meanOf(arr: number[] | undefined): number | undefined {
+  if (!arr || arr.length === 0) return undefined;
+  return arr.reduce((s, v) => s + v, 0) / arr.length;
+}
+
+export function normalizeOuraIntradayResponses(params: {
+  sleepRows?: Record<string, unknown>[];
+  heartRateRows?: Record<string, unknown>[];
+  targetDates?: string[];
+}): ChronometerDay[] {
+  const hrvBuckets = new Map<string, number[]>(); // key: YYYY-MM-DD|hour
+  const hrBuckets = new Map<string, number[]>();
+  const sleepHrBuckets = new Map<string, number[]>();
+  const stageCounts = new Map<string, Record<SleepStageLabel, number>>();
+  const touchedDates = new Set<string>();
+
+  const bumpStage = (date: string, hour: number, stage: SleepStageLabel) => {
+    const key = `${date}|${hour}`;
+    touchedDates.add(date);
+    let rec = stageCounts.get(key);
+    if (!rec) {
+      rec = { Deep: 0, REM: 0, Light: 0, Awake: 0, Rest: 0 };
+      stageCounts.set(key, rec);
+    }
+    rec[stage] += 1;
+  };
+
+  for (const r of params.sleepRows ?? []) {
+    const bedtimeStart = typeof r.bedtime_start === 'string' ? Date.parse(r.bedtime_start) : Number.NaN;
+    const phaseStr = typeof r.sleep_phase_5_min === 'string' ? r.sleep_phase_5_min : '';
+    if (Number.isFinite(bedtimeStart) && phaseStr.length > 0) {
+      for (let i = 0; i < phaseStr.length; i++) {
+        const stage = OURA_PHASE_MAP[phaseStr[i]];
+        if (!stage) continue;
+        const dt = new Date(bedtimeStart + i * 300_000);
+        bumpStage(toLocalDateIso(dt), dt.getHours(), stage);
+      }
+    }
+
+    const hrvObj = r.hrv as Record<string, unknown> | undefined;
+    if (hrvObj && typeof hrvObj.timestamp === 'string' && Array.isArray(hrvObj.items)) {
+      const startMs = Date.parse(hrvObj.timestamp);
+      const intervalSec = num(hrvObj.interval) ?? 300;
+      if (Number.isFinite(startMs) && intervalSec > 0) {
+        hrvObj.items.forEach((raw, idx) => {
+          const val = num(raw);
+          if (val === undefined || val <= 0) return;
+          const dt = new Date(startMs + idx * intervalSec * 1000);
+          const date = toLocalDateIso(dt);
+          touchedDates.add(date);
+          pushBucket(hrvBuckets, `${date}|${dt.getHours()}`, val);
+        });
+      }
+    }
+
+    const hrObj = r.heart_rate as Record<string, unknown> | undefined;
+    if (hrObj && typeof hrObj.timestamp === 'string' && Array.isArray(hrObj.items)) {
+      const startMs = Date.parse(hrObj.timestamp);
+      const intervalSec = num(hrObj.interval) ?? 300;
+      if (Number.isFinite(startMs) && intervalSec > 0) {
+        hrObj.items.forEach((raw, idx) => {
+          const val = num(raw);
+          if (val === undefined || val <= 0) return;
+          const dt = new Date(startMs + idx * intervalSec * 1000);
+          const date = toLocalDateIso(dt);
+          touchedDates.add(date);
+          pushBucket(sleepHrBuckets, `${date}|${dt.getHours()}`, val);
+        });
+      }
+    }
+  }
+
+  for (const r of params.heartRateRows ?? []) {
+    const ts = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) : Number.NaN;
+    const bpm = num(r.bpm);
+    if (!Number.isFinite(ts) || bpm === undefined || bpm <= 0) continue;
+    const dt = new Date(ts);
+    const date = toLocalDateIso(dt);
+    touchedDates.add(date);
+    pushBucket(hrBuckets, `${date}|${dt.getHours()}`, bpm);
+  }
+
+  const allowedDates = params.targetDates ? new Set(params.targetDates) : null;
+  const candidateDates = Array.from(touchedDates)
+    .filter((d) => !allowedDates || allowedDates.has(d))
+    .sort((a, b) => a.localeCompare(b));
+
+  const out: ChronometerDay[] = [];
+  for (const date of candidateDates) {
+    const hours = makeEmptyOuraHours();
+    let populated = false;
+
+    for (let h = 0; h < 24; h++) {
+      const key = `${date}|${h}`;
+      const slot = hours[h];
+
+      const hrvAvg = meanOf(hrvBuckets.get(key));
+      if (hrvAvg !== undefined) {
+        slot.ouraHrv = Math.round(hrvAvg);
+        populated = true;
+      }
+
+      const hrAvg = meanOf(hrBuckets.get(key)) ?? meanOf(sleepHrBuckets.get(key));
+      if (hrAvg !== undefined) {
+        slot.ouraHr = Math.round(hrAvg);
+        populated = true;
+      }
+
+      const counts = stageCounts.get(key);
+      if (counts) {
+        const total = counts.Deep + counts.REM + counts.Light + counts.Awake;
+        const asleepTotal = counts.Deep + counts.REM + counts.Light;
+        if (total > 0) {
+          if (asleepTotal / total >= 0.25) {
+            let best: SleepStageLabel = 'Light';
+            if (counts.Deep >= counts.REM && counts.Deep >= counts.Light) best = 'Deep';
+            else if (counts.REM >= counts.Deep && counts.REM >= counts.Light) best = 'REM';
+            slot.ouraStage = best;
+          } else {
+            slot.ouraStage = 'Awake';
+          }
+          populated = true;
+        }
+      } else if (slot.ouraHr !== undefined) {
+        slot.ouraStage = 'Awake';
+      }
+    }
+
+    if (populated) {
+      out.push({ date, hours });
+    }
+  }
+
+  return out;
+}
+
+async function fetchOuraHeartRate(
+  accessToken: string,
+  startDatetimeIso: string,
+  endDatetimeIso: string,
+): Promise<Record<string, unknown>[]> {
+  const results: Record<string, unknown>[] = [];
+  let nextToken: string | undefined;
+
+  for (let page = 0; page < 5; page++) {
+    const params = new URLSearchParams({
+      start_datetime: startDatetimeIso,
+      end_datetime: endDatetimeIso,
+    });
+    if (nextToken) params.set('next_token', nextToken);
+
+    const res = await fetch(`/api/oura/v2/usercollection/heartrate?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+      if (res.status === 401) {
+        throw new OuraUnauthorizedError('Oura API returned 401 for heartrate.');
+      }
+      if (res.status === 403) {
+        throw new Error('Oura API returned 403 for heartrate. Check that the heartrate scope is authorized.');
+      }
+      throw new Error(`Oura API heartrate failed (${res.status}).`);
+    }
+    const json = await res.json();
+    if (Array.isArray(json.data)) {
+      results.push(...json.data);
+    }
+    if (!json.next_token) break;
+    nextToken = String(json.next_token);
+  }
+
+  return results;
+}
+
 /**
- * Fetches live Oura API v2 collections for the given date window and merges them by day.
+ * Fetches live Oura API v2 collections for the given date window and merges them by day,
+ * plus 24-hour intraday Chronometer data for the most recent 2 local calendar days.
  */
 export async function syncOuraApiV2(
   accessToken: string,
   daysBack = 30,
-): Promise<{ days: NormalizedOuraDay[]; warnings: string[] }> {
-  const end = new Date();
-  const start = new Date();
-  start.setDate(end.getDate() - daysBack);
-  const startDate = start.toISOString().slice(0, 10);
-  const endDate = end.toISOString().slice(0, 10);
+): Promise<{ days: NormalizedOuraDay[]; chronometerDays: ChronometerDay[]; warnings: string[] }> {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+
+  const startDate = toLocalDateIso(start);
+  const endDate = toLocalDateIso(tomorrow);
+  const yesterdayIso = toLocalDateIso(yesterday);
+  const todayIso = toLocalDateIso(now);
+
   const warnings: string[] = [];
 
   const safeFetch = async (ep: string) => {
@@ -177,7 +388,17 @@ export async function syncOuraApiV2(
     }
   };
 
-  const [sleepRows, readinessRows, activityRows, spo2Rows, stressRows, cardioRows, tagRows] =
+  const safeHeartRate = async () => {
+    try {
+      return await fetchOuraHeartRate(accessToken, yesterday.toISOString(), tomorrow.toISOString());
+    } catch (err) {
+      if (err instanceof OuraUnauthorizedError) throw err;
+      warnings.push(err instanceof Error ? err.message : 'Failed to fetch heartrate');
+      return [];
+    }
+  };
+
+  const [sleepRows, readinessRows, activityRows, spo2Rows, stressRows, cardioRows, tagRows, heartRateRows] =
     await Promise.all([
       safeFetch('sleep'),
       safeFetch('daily_readiness'),
@@ -186,6 +407,7 @@ export async function syncOuraApiV2(
       safeFetch('daily_stress'),
       safeFetch('daily_cardiovascular_age'),
       safeFetch('enhanced_tag'),
+      safeHeartRate(),
     ]);
 
   const byDay = new Map<string, OuraDaily>();
@@ -270,7 +492,13 @@ export async function syncOuraApiV2(
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, data]) => ({ date, data }));
 
-  return { days, warnings };
+  const chronometerDays = normalizeOuraIntradayResponses({
+    sleepRows,
+    heartRateRows,
+    targetDates: [yesterdayIso, todayIso],
+  });
+
+  return { days, chronometerDays, warnings };
 }
 
 /**

@@ -116,4 +116,23 @@ export interface GoogleHealthTokenSet {
   expiresAt?: number; // epoch ms
 }
 
+export type SleepStageLabel = 'Deep' | 'REM' | 'Light' | 'Awake' | 'Rest';
+
+export interface HourlySlot {
+  h: number; // 0..23
+  ouraHrv?: number;
+  hcHrv?: number;
+  ouraSteps?: number;
+  hcSteps?: number;
+  ouraHr?: number;
+  hcHr?: number;
+  ouraStage?: SleepStageLabel;
+  hcStage?: SleepStageLabel;
+}
+
+export interface ChronometerDay {
+  date: string; // YYYY-MM-DD (local)
+  hours: HourlySlot[]; // 24 slots, h: 0..23
+}
+
 export type DataSourceMode = 'sample' | 'imported' | 'mixed';

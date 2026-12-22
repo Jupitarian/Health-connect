@@ -1,13 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { computeMetricStats, computeOverallSummary, mergeDayRecords } from '../analytics';
+import {
+  computeMetricStats,
+  computeOverallSummary,
+  mergeChronometerDays,
+  mergeDayRecords,
+} from '../analytics';
 import {
   buildGoogleHealthAuthorizeUrl,
   civilDateToIso,
   DEFAULT_GOOGLE_HEALTH_SCOPES,
   normalizeGoogleHealthResponses,
+  normalizeGoogleIntradayResponses,
 } from '../googleHealthConnector';
 import { parseHealthConnectText } from '../healthConnectParser';
-import { buildOuraAuthorizeUrl, OURA_SCOPES, parseOuraExport } from '../ouraConnector';
+import {
+  buildOuraAuthorizeUrl,
+  normalizeOuraIntradayResponses,
+  OURA_SCOPES,
+  parseOuraExport,
+} from '../ouraConnector';
 import { buildSampleData } from '../sampleData';
 
 describe('Health Connect deduplication parser', () => {
@@ -256,5 +267,113 @@ describe('Convergence & divergence analytics', () => {
     ]);
     expect(merged[0].google.steps).toBe(12345);
     expect(merged[0].oura.sleepHours).toBe(base[0].oura.sleepHours);
+  });
+});
+
+describe('Chronometer intraday normalization & merging', () => {
+  it('normalizes Oura sleep_phase_5_min, HRV items, and /heartrate into hourly slots', () => {
+    const t0 = new Date(2026, 11, 21, 1, 0, 0).toISOString();
+    const tHr = new Date(2026, 11, 21, 14, 15, 0).toISOString();
+    const tHr2 = new Date(2026, 11, 21, 14, 45, 0).toISOString();
+
+    const days = normalizeOuraIntradayResponses({
+      sleepRows: [
+        {
+          bedtime_start: t0,
+          // 12 x 5-min slots = 1 hour: mostly Deep ('1'), two Light ('2'), one REM ('3'), one Awake ('4')
+          sleep_phase_5_min: '111111112234',
+          hrv: { timestamp: t0, interval: 1200, items: [60, null, 70] },
+        },
+      ],
+      heartRateRows: [
+        { timestamp: tHr, bpm: 80 },
+        { timestamp: tHr2, bpm: 90 },
+      ],
+      targetDates: ['2026-12-21'],
+    });
+
+    expect(days).toHaveLength(1);
+    expect(days[0].date).toBe('2026-12-21');
+    expect(days[0].hours[1].ouraStage).toBe('Deep');
+    expect(days[0].hours[1].ouraHrv).toBe(65);
+    expect(days[0].hours[14].ouraHr).toBe(85);
+    expect(days[0].hours[14].ouraStage).toBe('Awake');
+  });
+
+  it('normalizes Google Health hourly steps, heart-rate, intraday HRV, and sleep stages', () => {
+    const h2Start = new Date(2026, 11, 21, 2, 0, 0).toISOString();
+    const h2End = new Date(2026, 11, 21, 3, 0, 0).toISOString();
+    const h17Start = new Date(2026, 11, 21, 17, 0, 0).toISOString();
+
+    const days = normalizeGoogleIntradayResponses({
+      hourlyStepsRollups: [
+        { startTime: h17Start, steps: { countSum: '1460' } },
+      ],
+      hourlyHrRollups: [
+        { startTime: h17Start, heartRate: { beatsPerMinuteAvg: 108.4 } },
+      ],
+      intradayHrvPoints: [
+        {
+          heartRateVariability: {
+            sampleTime: { physicalTime: h2Start },
+            rootMeanSquareOfSuccessiveDifferencesMilliseconds: 52,
+          },
+        },
+        {
+          heartRateVariability: {
+            sampleTime: { physicalTime: new Date(2026, 11, 21, 2, 30, 0).toISOString() },
+            rootMeanSquareOfSuccessiveDifferencesMilliseconds: 58,
+          },
+        },
+      ],
+      sleepPoints: [
+        {
+          sleep: {
+            stages: [
+              { startTime: h2Start, endTime: h2End, type: 'REM' },
+            ],
+          },
+        },
+      ],
+      targetDates: ['2026-12-21'],
+    });
+
+    expect(days).toHaveLength(1);
+    expect(days[0].hours[2].hcStage).toBe('REM');
+    expect(days[0].hours[2].hcHrv).toBe(55);
+    expect(days[0].hours[17].hcSteps).toBe(1460);
+    expect(days[0].hours[17].hcHr).toBe(108);
+    expect(days[0].hours[17].hcStage).toBe('Awake');
+  });
+
+  it('merges Oura and Google ChronometerDay arrays without clobbering the other source', () => {
+    const emptyHours = (): Array<{
+      h: number;
+      ouraHrv?: number;
+      hcHrv?: number;
+      hcSteps?: number;
+      hcHr?: number;
+      ouraStage?: 'Deep' | 'REM' | 'Light' | 'Awake' | 'Rest';
+      hcStage?: 'Deep' | 'REM' | 'Light' | 'Awake' | 'Rest';
+    }> => Array.from({ length: 24 }, (_, h) => ({ h }));
+    const ouraDay = { date: '2026-12-21', hours: emptyHours() };
+    ouraDay.hours[2] = { h: 2, ouraHrv: 64, ouraStage: 'Deep' };
+
+    const hcDay = { date: '2026-12-21', hours: emptyHours() };
+    hcDay.hours[2] = { h: 2, hcHrv: 58, hcStage: 'REM' };
+    hcDay.hours[17] = { h: 17, hcSteps: 1200, hcHr: 102 };
+
+    const afterOura = mergeChronometerDays([], 'oura', [ouraDay]);
+    const merged = mergeChronometerDays(afterOura, 'google', [hcDay]);
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0].hours[2]).toEqual({
+      h: 2,
+      ouraHrv: 64,
+      ouraStage: 'Deep',
+      hcHrv: 58,
+      hcStage: 'REM',
+    });
+    expect(merged[0].hours[17]).toEqual({ h: 17, hcSteps: 1200, hcHr: 102 });
   });
 });

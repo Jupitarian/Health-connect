@@ -1,6 +1,7 @@
 import { DEFAULT_GOOGLE_HEALTH_SCOPES } from './googleHealthConnector';
 import { OURA_SCOPES } from './ouraConnector';
 import type {
+  ChronometerDay,
   GoogleHealthAuthConfig,
   GoogleHealthTokenSet,
   MergedDay,
@@ -10,6 +11,7 @@ import type {
 
 const DATA_KEY = 'overlap.mergedDays.v1';
 const MODE_KEY = 'overlap.dataMode.v1';
+const CHRONO_KEY = 'marmalade.chronometerDays.v1';
 const OURA_CFG_KEY = 'overlap.ouraAuthConfig.v1';
 const OURA_TOKEN_KEY = 'overlap.ouraToken.v1';
 const GOOGLE_CFG_KEY = 'marmalade.googleAuthConfig.v1';
@@ -34,6 +36,29 @@ export function saveStoredDays(days: MergedDay[], isSample: boolean): void {
     } else {
       localStorage.setItem(DATA_KEY, JSON.stringify(days));
       localStorage.setItem(MODE_KEY, 'imported');
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadStoredChronometerDays(): ChronometerDay[] | null {
+  try {
+    const raw = localStorage.getItem(CHRONO_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredChronometerDays(days: ChronometerDay[], isSample: boolean): void {
+  try {
+    if (isSample || days.length === 0) {
+      localStorage.removeItem(CHRONO_KEY);
+    } else {
+      localStorage.setItem(CHRONO_KEY, JSON.stringify(days));
     }
   } catch {
     // Ignore storage quota errors
