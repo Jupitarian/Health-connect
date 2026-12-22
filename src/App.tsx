@@ -438,19 +438,19 @@ export function App() {
       </header>
 
       <main>
-        {/* 1. HERO — EDITORIAL LEAD (Meridian Lithograph ambient dawn↔dusk loop) */}
+        {/* 1. HERO — EDITORIAL LEAD (Celestial Horizon ambient dawn↔dusk loop) */}
         <section className="hero-circadian">
           <div className="hero-circadian-media" aria-hidden="true">
             <img
               className="hero-circadian-img morning"
-              src="/hero/meridian-morning.webp"
+              src="/hero/horizon-morning.webp"
               alt=""
               loading="eager"
               decoding="async"
             />
             <img
               className="hero-circadian-img evening"
-              src="/hero/meridian-evening.webp"
+              src="/hero/horizon-evening.webp"
               alt=""
               loading="eager"
               decoding="async"
