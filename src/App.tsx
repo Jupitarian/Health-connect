@@ -300,7 +300,6 @@ export function App() {
   const summary = useMemo(() => computeOverallSummary(rows), [rows]);
   const currentStats = summary.statsMap[metric];
   const currentMeta = METRICS[metric];
-  const latestDate = allData[allData.length - 1]?.date ?? '2026-12-21';
 
   const handleOuraDaysImported = (
     incoming: Array<{ date: string; data: Record<string, number | undefined> }>,
@@ -318,6 +317,14 @@ export function App() {
 
   const handleSyncOuraLive = () => runOuraSync();
   const handleSyncGoogleLive = () => runGoogleSync();
+  const handleSyncAll = () => {
+    if (!ouraToken && !googleToken) {
+      setConnectOpen(true);
+      return;
+    }
+    if (ouraToken) void runOuraSync();
+    if (googleToken) void runGoogleSync();
+  };
 
   const handleExportCsv = () => {
     const csv = buildMergedCsv(rows);
@@ -397,10 +404,7 @@ export function App() {
                 className="link-underline"
                 style={{ fontSize: 13 }}
                 disabled={syncingOura || syncingGoogle}
-                onClick={() => {
-                  if (ouraToken) void runOuraSync();
-                  if (googleToken) void runGoogleSync();
-                }}
+                onClick={handleSyncAll}
               >
                 {syncingOura || syncingGoogle ? 'Syncing…' : 'Sync now'}
               </button>
@@ -413,9 +417,9 @@ export function App() {
       </header>
 
       <main>
-        {/* 1. HERO — 7/5 EDITORIAL LEAD + STATEMENT SPECIMEN */}
-        <section style={{ padding: '64px 0 76px', background: 'var(--paper)' }}>
-          <div className="shell hero-grid">
+        {/* 1. HERO — EDITORIAL LEAD */}
+        <section style={{ padding: '64px 0 68px', background: 'var(--paper)' }}>
+          <div className="shell">
             <div>
               <div className="eyebrow" style={{ marginBottom: 22 }}>
                 Oura Ring &middot; Google Health Connect &middot; Local-First Ledger
@@ -428,93 +432,26 @@ export function App() {
                   fontWeight: 400,
                   lineHeight: 0.98,
                   letterSpacing: '-0.03em',
-                  maxWidth: '14ch',
+                  maxWidth: '18ch',
                 }}
               >
                 Your ring and watch keep <em style={{ fontStyle: 'italic', letterSpacing: '-0.02em' }}>different books.</em>
               </h1>
-              <p style={{ margin: '26px 0 0', fontSize: 17, lineHeight: 1.6, color: 'var(--ink-secondary)', maxWidth: '44ch' }}>
+              <p style={{ margin: '26px 0 0', fontSize: 17, lineHeight: 1.6, color: 'var(--ink-secondary)', maxWidth: '52ch' }}>
                 Reconcile Oura Ring and Google Health&nbsp;Connect records into one auditable archive — surfacing where they converge, where they diverge, and what each measures alone.
               </p>
-              <div style={{ marginTop: 34, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 22 }}>
-                <button type="button" className="btn btn-primary" onClick={() => setConnectOpen(true)}>
+              <div style={{ marginTop: 34, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={syncingOura || syncingGoogle}
+                  onClick={handleSyncAll}
+                >
+                  {syncingOura || syncingGoogle ? 'Syncing…' : 'Sync now'}
+                </button>
+                <button type="button" className="btn btn-subtle" onClick={() => setConnectOpen(true)}>
                   Connect data
                 </button>
-                <a href="#arbitration" className="link-underline">Explore reconciliation</a>
-              </div>
-            </div>
-
-            {/* Print-Grade Statement Specimen */}
-            <div className="specimen-card">
-              <div style={{ paddingBottom: 12, borderBottom: '1px solid var(--ink)', display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                <span style={{ fontWeight: 600 }}>Morning commute</span>
-                <span className="mono tnum" style={{ fontSize: 11, color: 'var(--ink-subtle)' }}>{latestDate}</span>
-              </div>
-
-              <div className="tnum" style={{ padding: '16px 0', borderBottom: '1px solid rgba(20,19,17,0.2)', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                <div style={{ paddingRight: 12, borderRight: '1px solid rgba(20,19,17,0.15)' }}>
-                  <div className="mono" style={{ fontSize: 9.5, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--ink-subtle)' }}>Raw sum</div>
-                  <div className="mono" style={{ fontSize: 26, fontWeight: 500, lineHeight: 1.15, marginTop: 2 }}>85<span style={{ fontSize: 12, color: 'var(--ink-subtle)' }}>m</span></div>
-                </div>
-                <div style={{ padding: '0 12px', borderRight: '1px solid rgba(20,19,17,0.15)' }}>
-                  <div className="mono" style={{ fontSize: 9.5, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--ink-subtle)' }}>Overlap</div>
-                  <div className="mono" style={{ fontSize: 26, fontWeight: 500, lineHeight: 1.15, marginTop: 2 }}>&minus;33<span style={{ fontSize: 12, color: 'var(--ink-subtle)' }}>m</span></div>
-                </div>
-                <div style={{ paddingLeft: 12, textAlign: 'right' }}>
-                  <div className="mono" style={{ fontSize: 9.5, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600 }}>Resolved</div>
-                  <div className="mono" style={{ fontSize: 26, fontWeight: 600, lineHeight: 1.15, marginTop: 2 }}>
-                    <span className="accounting-total-underline">52<span style={{ fontSize: 12, fontWeight: 400, color: 'var(--ink-secondary)' }}>m</span></span>
-                  </div>
-                </div>
-              </div>
-
-              <table className="tnum" style={{ width: '100%', borderCollapse: 'collapse', marginTop: 4 }}>
-                <tbody className="mono" style={{ fontSize: 11.5 }}>
-                  <tr style={{ borderBottom: '1px solid rgba(20,19,17,0.1)' }}>
-                    <td className="sans" style={{ padding: '10px 8px 10px 0', fontSize: 12.5, fontWeight: 500, color: 'var(--oura)' }}>Oura auto-walk</td>
-                    <td style={{ padding: '10px 8px', color: 'var(--ink-subtle)', whiteSpace: 'nowrap' }}>07:10&ndash;07:55</td>
-                    <td style={{ padding: '10px 0 10px 8px', textAlign: 'right' }}>45</td>
-                  </tr>
-                  <tr style={{ borderBottom: '1px solid rgba(20,19,17,0.1)' }}>
-                    <td className="sans" style={{ padding: '10px 8px 10px 0', fontSize: 12.5, fontWeight: 500, color: 'var(--hc)' }}>HC run</td>
-                    <td style={{ padding: '10px 8px', color: 'var(--ink-subtle)', whiteSpace: 'nowrap' }}>07:22&ndash;08:02</td>
-                    <td style={{ padding: '10px 0 10px 8px', textAlign: 'right' }}>40</td>
-                  </tr>
-                  <tr>
-                    <td className="sans" style={{ padding: '10px 8px 10px 0', fontSize: 12.5, color: 'var(--ink-subtle)' }}>Overlap removed</td>
-                    <td style={{ padding: '10px 8px', color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>07:22&ndash;07:55</td>
-                    <td style={{ padding: '10px 0 10px 8px', textAlign: 'right', color: 'var(--ink-subtle)' }}>&minus;33</td>
-                  </tr>
-                </tbody>
-              </table>
-
-              <div style={{ paddingTop: 14, marginTop: 6, borderTop: '1px solid rgba(20,19,17,0.2)' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '44px 1fr', gap: 8, alignItems: 'center' }}>
-                  <div className="mono" style={{ fontSize: 9.5, lineHeight: 1.85 }}>
-                    <div style={{ color: 'var(--oura)', fontWeight: 600 }}>Oura</div>
-                    <div style={{ color: 'var(--ink-muted)' }}>Cut</div>
-                    <div style={{ color: 'var(--hc)', fontWeight: 600 }}>HC</div>
-                    <div style={{ color: 'var(--ink)', fontWeight: 600 }}>Net</div>
-                  </div>
-                  <div style={{ position: 'relative', padding: '4px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {['13.3%', '29.3%', '73.3%', '82.7%'].map((left) => (
-                      <div key={left} style={{ pointerEvents: 'none', position: 'absolute', top: 0, bottom: 0, left, borderLeft: '1px dashed rgba(20,19,17,0.3)' }} />
-                    ))}
-                    <div style={{ position: 'relative', height: 8 }}><div style={{ position: 'absolute', inset: 0, left: '13.3%', width: '60%', background: 'var(--oura)' }} /></div>
-                    <div style={{ position: 'relative', height: 8 }}><div className="hatched-gap" style={{ position: 'absolute', inset: 0, left: '29.3%', width: '44%' }} /></div>
-                    <div style={{ position: 'relative', height: 8 }}><div style={{ position: 'absolute', inset: 0, left: '29.3%', width: '53.3%', background: 'var(--hc)' }} /></div>
-                    <div style={{ position: 'relative', height: 10 }}><div style={{ position: 'absolute', inset: 0, left: '13.3%', width: '69.4%', background: 'var(--ink)' }} /></div>
-                  </div>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '44px 1fr', gap: 8, marginTop: 8 }}>
-                  <div />
-                  <div className="mono" style={{ position: 'relative', height: 14, fontSize: 9.5, fontWeight: 500 }}>
-                    <span style={{ position: 'absolute', left: '13.3%', transform: 'translateX(-50%)' }}>07:10</span>
-                    <span style={{ position: 'absolute', left: '29.3%', transform: 'translateX(-50%)' }}>07:22</span>
-                    <span style={{ position: 'absolute', left: '71%', transform: 'translateX(-50%)' }}>07:55</span>
-                    <span style={{ position: 'absolute', left: '87%', transform: 'translateX(-50%)' }}>08:02</span>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -572,9 +509,13 @@ export function App() {
                     Threshold ±{currentMeta.threshold} {currentMeta.unit}
                   </span>
                 </div>
-                <div style={{ display: 'flex', gap: 18, fontSize: 11.5 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 18px', fontSize: 11.5 }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--oura)' }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--oura)' }} />Oura</span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--hc)' }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--hc)' }} />Health Connect</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--ink-muted)' }}>
+                    <span style={{ width: 10, height: 10, background: 'rgba(181, 49, 34, 0.14)', border: '1px solid rgba(181, 49, 34, 0.35)' }} />
+                    Diverged day (&gt; &plusmn;{currentMeta.threshold} {currentMeta.unit})
+                  </span>
                 </div>
               </div>
 
@@ -612,9 +553,11 @@ export function App() {
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
-                      <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--ink)' }}>{m.label}</span>
-                      <span className={`status-badge ${st.status === 'Converged' ? 'ok' : st.status === 'Diverged' ? 'oura' : 'hc'}`}>
-                        {st.status}
+                      <span
+                        style={{ fontWeight: 600, fontSize: 14, color: 'var(--ink)' }}
+                        title={k === 'hrv' ? 'Root Mean Square of Successive Differences — overnight beat-to-beat HRV in ms' : undefined}
+                      >
+                        {m.label}
                       </span>
                     </div>
                     <div className="mono tnum" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, width: '100%', fontSize: 12 }}>
@@ -781,57 +724,7 @@ export function App() {
           </div>
         </section>
 
-        {/* 7. ARCHITECTURE — 3-COLUMN HORIZONTAL SPREAD */}
-        <section id="architecture" style={{ padding: '76px 0', background: 'var(--paper)', borderTop: '1px solid rgba(20,19,17,0.18)' }}>
-          <div className="shell">
-            <div style={{ maxWidth: 640, marginBottom: 40 }}>
-              <div className="eyebrow" style={{ marginBottom: 12 }}>Architecture</div>
-              <h2 className="display" style={{ margin: 0, fontSize: 'clamp(36px, 4.4vw, 50px)', fontWeight: 400, lineHeight: 1.02, letterSpacing: '-0.025em' }}>
-                Built to stay on your device
-              </h2>
-              <p style={{ margin: '14px 0 0', fontSize: 15.5, lineHeight: 1.6, color: 'var(--ink-secondary)' }}>
-                No third-party warehouse, no analytics pipeline, no subscription sync server. Deduplication and reconciliation run directly in your browser.
-              </p>
-            </div>
-
-            <div className="arch-grid">
-              <div>
-                <div className="mono" style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 10 }}>01 &middot; INGESTION</div>
-                <h3 className="display" style={{ margin: 0, fontSize: 28, fontWeight: 400, lineHeight: 1.1 }}>Read-only scopes</h3>
-                <p style={{ margin: '12px 0 0', fontSize: 14.5, lineHeight: 1.62, color: 'var(--ink-secondary)' }}>
-                  Connects via Oura API v2 and Google Health API v4 OAuth2 (via local dev proxies) or reads exported Health&nbsp;Connect ZIP/JSON/CSV archives.
-                </p>
-                <div className="mono" style={{ marginTop: 18, paddingTop: 12, borderTop: '1px solid rgba(20,19,17,0.15)', fontSize: 11, color: 'var(--ink-subtle)' }}>
-                  daily &middot; stress &middot; heart_health &middot; googlehealth.*.readonly
-                </div>
-              </div>
-
-              <div>
-                <div className="mono" style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 10 }}>02 &middot; DEDUPLICATION</div>
-                <h3 className="display" style={{ margin: 0, fontSize: 28, fontWeight: 400, lineHeight: 1.1 }}>Source isolation</h3>
-                <p style={{ margin: '12px 0 0', fontSize: 14.5, lineHeight: 1.62, color: 'var(--ink-secondary)' }}>
-                  Filters out <code>com.ouraring.oura</code> records inside Health&nbsp;Connect exports so your ring is never compared against itself.
-                </p>
-                <div className="mono" style={{ marginTop: 18, paddingTop: 12, borderTop: '1px solid rgba(20,19,17,0.15)', fontSize: 11, color: 'var(--ink-subtle)' }}>
-                  localStorage &middot; 0 B telemetry
-                </div>
-              </div>
-
-              <div>
-                <div className="mono" style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 10 }}>03 &middot; VERIFICATION</div>
-                <h3 className="display" style={{ margin: 0, fontSize: 28, fontWeight: 400, lineHeight: 1.1 }}>Auditable CSV export</h3>
-                <p style={{ margin: '12px 0 0', fontSize: 14.5, lineHeight: 1.62, color: 'var(--ink-secondary)' }}>
-                  Exports side-by-side daily records including shared metrics, Oura-only recovery signals, and Health&nbsp;Connect telemetry.
-                </p>
-                <div className="mono" style={{ marginTop: 18, paddingTop: 12, borderTop: '1px solid rgba(20,19,17,0.15)', fontSize: 11, color: 'var(--ink-subtle)' }}>
-                  marmalade.unified.v1
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 8. CLOSING BOOKEND */}
+        {/* 7. CLOSING BOOKEND */}
         <section style={{ padding: '72px 0', background: 'rgba(234,228,216,0.65)', borderTop: '1px solid rgba(20,19,17,0.15)' }}>
           <div className="shell" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 28 }}>
             <div>
@@ -882,7 +775,6 @@ export function App() {
               <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <li><a href="#unique" style={{ color: 'var(--paper-tint)', textDecoration: 'none' }}>Unique signals</a></li>
                 <li><a href="#ledger" style={{ color: 'var(--paper-tint)', textDecoration: 'none' }}>Daily archive</a></li>
-                <li><a href="#architecture" style={{ color: 'var(--paper-tint)', textDecoration: 'none' }}>Architecture</a></li>
               </ul>
             </div>
           </div>
